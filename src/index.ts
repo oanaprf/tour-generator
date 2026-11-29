@@ -2,6 +2,10 @@ export { createTour } from "./createTour";
 export type { CreateTourInput, CreateTourResult, DoorInput, RoomInput, Text } from "./createTour";
 export { processPhoto, VARIANT_WIDTHS, type OutputFile } from "./photos";
 export { readReleveu, extractReleveu, readTableWithAi, roomType, countRooms } from "./releveu";
+export { readPdf, type PdfPage, type TextItem, type Segment, type Stroke, type Fill } from "./releveu/pdf";
+export { parseTable } from "./releveu/table";
+export { detectRooms, trace, simplify, type Pt } from "./releveu/rooms";
+export { blueprintSvg } from "./releveu/blueprint";
 export type {
   AiOptions,
   Connection,

@@ -106,6 +106,8 @@ Plan coordinates are in tenths of a metre; yaw angles are degrees clockwise from
 - `builderFromReleveu(releveu, file, previous)`, `defaultYaws(builder)`, `builderProblems(builder)`,
   `generateTour(builder, title, { readImage, onProgress })`, `builderFromTour(tour)`.
 - `processPhoto(buffer, name, dir)`: WebP variants and thumbnail of one photo.
+- PDF internals: `readPdf(pdf)` (text and vector paths), `parseTable(texts)`, `detectRooms(page, rows, scale)`,
+  `blueprintSvg(page)` (the plan's linework as SVG), and the outline helpers `trace` and `simplify`.
 - All types: `TourConfig`, `TourPhoto`, `Projection`, `Hotspot`, `FloorPlan`, `PhotoManifest`, …
 
 ## License
