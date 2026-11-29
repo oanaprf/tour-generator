@@ -1,0 +1,113 @@
+# tour-generator
+
+Turn room photos into a virtual apartment tour: rooms, doors between them, a floor plan and
+web-ready images. Optionally read the room layout from a Romanian cadastral survey PDF
+("releveu"), so doors sit where the real doorways are.
+
+No UI and no storage: you pass buffers in, you get JSON and image buffers back, and you store
+them wherever you like.
+
+```sh
+npm install tour-generator
+# only if you want AI to read scanned releveu PDFs with Claude:
+npm install @anthropic-ai/sdk
+```
+
+Needs Node 20.19+ (uses [sharp](https://sharp.pixelplumbing.com) and pdf.js).
+
+## Quick start
+
+### From photos only
+
+```ts
+import { createTour } from "tour-generator";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+
+const walls = async (room: string) =>
+  Promise.all([1, 2, 3, 4].map((i) => readFile(`photos/${room}/${i}.jpg`))) as Promise<
+    [Buffer, Buffer, Buffer, Buffer]
+  >;
+
+const { config, manifest, images } = await createTour({
+  title: { ro: "Apartament 2 camere", en: "2-room apartment" },
+  rooms: [
+    { id: "hall", name: { ro: "Hol", en: "Hall" }, walls: await walls("hall") },
+    { id: "living", name: "Living", walls: await walls("living"), area: 22 },
+    { id: "bedroom", name: { ro: "Dormitor", en: "Bedroom" }, panorama: await readFile("photos/bedroom-360.jpg") },
+  ],
+  // Optional. Without it every room opens onto the entrance room (the first one).
+  doors: [["hall", "living"], ["living", "bedroom"]],
+  imageDir: "/tours/2-rooms",
+});
+
+for (const file of images) {
+  await mkdir(`public${file.path.slice(0, file.path.lastIndexOf("/"))}`, { recursive: true });
+  await writeFile(`public${file.path}`, file.data);
+}
+await writeFile("tour.json", JSON.stringify({ config, manifest }, null, 2));
+```
+
+### With a releveu PDF
+
+```ts
+import { createTour, readReleveu } from "tour-generator";
+
+const releveu = await readReleveu(await readFile("A.3.10.pdf"), {
+  // Optional: used only when the PDF has no text layer (lettering drawn as outlines).
+  ai: { provider: "anthropic", apiKey: process.env.ANTHROPIC_API_KEY! },
+});
+console.log(releveu.table.rows); // [{ n: 1, name: "Hol", area: 6, type: "hall" }, ...]
+
+const tour = await createTour({
+  title: "A.3.10",
+  releveu,
+  rooms: [
+    { n: 1, walls: await walls("hall") }, // n = the room's number on the releveu
+    { n: 3, walls: await walls("bedroom") },
+    { n: 4, walls: await walls("living") },
+  ],
+});
+```
+
+With a releveu, room outlines, doorways, windows and the front door come from the drawing,
+and each room's wall 1 is the wall you face on walking in. Rooms on the releveu that you give
+no photos for (a bathroom, a balcony) are drawn on the plan and walked straight through.
+
+## Photos
+
+- **Four walls** per room: stand in the middle of the room, take one photo of each wall,
+  turning right. Wall 1 is the one you face when you walk in. A wide lens that also shows a
+  bit of the side walls, floor and ceiling works best.
+- **Or one 360° photo** (equirectangular, 2:1) per room, as `panorama`.
+- JPEG, PNG, WebP, TIFF, AVIF or HEIF. Each photo is saved as WebP at 1024, 2048 and 4096 px
+  wide (never upscaled), plus a 480×360 thumbnail.
+
+## What you get back
+
+`createTour` returns:
+
+| Field | What it is |
+| --- | --- |
+| `config` | `TourConfig`: the tour. Rooms with their plan outlines, one photo per visited room (`box` projection for four walls, `equirectangular` for a 360°), door hotspots with the room they lead to, the floor plan's doorways, windows and entrance, and the start photo. |
+| `manifest` | `PhotoManifest`: per photo, its size, available widths and a tiny blurred placeholder (`data:` URL) to show while it loads. |
+| `images` | `{ path, data, contentType }[]`: every image the config refers to. Store each so it is served at `path`. |
+| `builder` | `TourBuilder`: the editable state the tour came from (rooms, centres, wall-1 bearings, doors). Change it and call `generateTour(builder, title, { readImage })` to regenerate. |
+
+Image paths in the config follow `${image.base}-${width}.webp`. To serve them from a CDN,
+prefix `base` with your host when rendering, or pass a full URL folder as `imageDir`.
+
+Plan coordinates are in tenths of a metre; yaw angles are degrees clockwise from plan-up.
+
+## Lower-level API
+
+- `readReleveu(pdf, { ai? })`: table (room numbers, names, areas, totals, cadastral unit) and,
+  when the drawing can be read, room geometry.
+- `extractReleveu(pdf)`: the same without the AI fallback.
+- `builderFromReleveu(releveu, file, previous)`, `defaultYaws(builder)`, `builderProblems(builder)`,
+  `generateTour(builder, title, { readImage, onProgress })`, `builderFromTour(tour)`.
+- `processPhoto(buffer, name, dir)`: WebP variants and thumbnail of one photo.
+- All types: `TourConfig`, `TourPhoto`, `Projection`, `Hotspot`, `FloorPlan`, `PhotoManifest`, …
+
+## License
+
+MIT

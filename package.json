@@ -1,0 +1,73 @@
+{
+  "name": "tour-generator",
+  "version": "0.1.0",
+  "description": "Generate virtual apartment tours (rooms, doors, floor plan, web-ready images) from wall photos, optionally reading the room layout from a Romanian releveu PDF.",
+  "keywords": [
+    "virtual-tour",
+    "360",
+    "panorama",
+    "floor-plan",
+    "releveu",
+    "real-estate"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "prepublishOnly": "pnpm typecheck && pnpm test && pnpm build"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^6.5.438",
+    "sharp": "^0.35.5",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@anthropic-ai/sdk": ">=1.14.0"
+  },
+  "peerDependenciesMeta": {
+    "@anthropic-ai/sdk": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "@types/node": "^22",
+    "tsup": "^8",
+    "tsx": "^4",
+    "typescript": "^5"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oanaprf/tour-generator.git"
+  },
+  "homepage": "https://github.com/oanaprf/tour-generator#readme",
+  "bugs": {
+    "url": "https://github.com/oanaprf/tour-generator/issues"
+  }
+}
