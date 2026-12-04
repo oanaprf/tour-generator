@@ -35,4 +35,6 @@ export type {
   TourBuilder,
 } from "./tour/builder";
 export { doorsFrom } from "./tour/doors";
+export { wallsToStrip, projectionForPanorama, STRIP } from "./tour/stitch";
+export type { WallInput, StitchOptions, Strip } from "./tour/stitch";
 export * from "./tour/types";

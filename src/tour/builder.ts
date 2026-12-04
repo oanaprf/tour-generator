@@ -11,6 +11,8 @@ import type {
   TourPhoto,
 } from "./types";
 import { doorsFrom } from "./doors";
+import { projectionForPanorama, STRIP, wallsToStrip } from "./stitch";
+import { processPhoto, type OutputFile } from "../photos";
 import type { Releveu } from "../releveu";
 
 /** What a generated tour is: the config the viewer plays, and per-photo sizes and placeholders. */
@@ -20,8 +22,14 @@ export interface GeneratedTour {
 }
 
 export interface GenerateOptions {
-  /** Reads an image file by its path, `${base}-${width}.webp`; used for colours and blur placeholders. */
+  /** Reads an image file by its path, `${base}-${width}.webp`; used for wall photos, colours and blur placeholders. */
   readImage: (path: string) => Promise<Buffer>;
+  /**
+   * Stores an image the tour needs that was made while generating: the wide 360° strip
+   * stitched from a room's four wall photos. Store it so it is served at `path`. Without it,
+   * rooms with wall photos are shown as a box of four flat walls instead.
+   */
+  writeImage?: (file: OutputFile) => Promise<void>;
   onProgress?: (fraction: number, step: string) => void;
 }
 
@@ -263,7 +271,7 @@ async function blur(file: Buffer) {
 export async function generateTour(
   builder: TourBuilder,
   title: { ro: string; en: string },
-  { readImage, onProgress }: GenerateOptions,
+  { readImage, writeImage, onProgress }: GenerateOptions,
 ): Promise<GeneratedTour> {
   const progress = onProgress ?? (() => {});
   const problems = builderProblems(builder);
@@ -300,7 +308,7 @@ export async function generateTour(
         roomId: room.id,
         title: room.name,
         image,
-        projection: projection ?? { kind: "equirectangular" },
+        projection: projection ?? projectionForPanorama(image.width, image.height),
         camera,
         hotspots,
       });
@@ -318,6 +326,44 @@ export async function generateTour(
       continue;
     }
     const walls = room.walls as BoxWall[];
+    if (writeImage) {
+      // Four wall photos become one wide 360° strip, played like any other panorama.
+      progress(index / builder.rooms.length, `Stitching the 360° view of ${room.name.en}`);
+      const largest = await Promise.all(
+        walls.map((w) => readImage(`${w.base}-${Math.max(...w.widths)}.webp`)),
+      );
+      const strip = await wallsToStrip(
+        largest.map((data, k) => ({ data, span: walls[k].span, horizon: walls[k].horizon })),
+      );
+      const dir = walls[0].base.slice(0, walls[0].base.lastIndexOf("/"));
+      const { image, files } = await processPhoto(
+        strip.data,
+        `${room.id}-360`,
+        dir,
+        STRIP.widths,
+      );
+      await Promise.all(files.map(writeImage));
+      const thumb = files.find((f) => f.path.endsWith("-thumb.webp"))!;
+      photos.push({
+        id: photoId(room.id),
+        roomId: room.id,
+        title: room.name,
+        image,
+        projection: { ...STRIP.projection },
+        camera,
+        hotspots,
+      });
+      manifest[photoId(room.id)] = {
+        room: room.id,
+        source: "admin",
+        projection: "equirectangular",
+        widths: image.widths,
+        width: image.width,
+        height: image.height,
+        blurDataURL: await blur(thumb.data),
+      };
+      continue;
+    }
     const files = await Promise.all(walls.map((w) => readImage(`${w.base}-${w.widths[0]}.webp`)));
     const first = files[0];
     const tones = await Promise.all(

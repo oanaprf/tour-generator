@@ -77,8 +77,16 @@ no photos for (a bathroom, a balcony) are drawn on the plan and walked straight 
 
 - **Four walls** per room: stand in the middle of the room, take one photo of each wall,
   turning right. Wall 1 is the one you face when you walk in. A wide lens that also shows a
-  bit of the side walls, floor and ceiling works best.
-- **Or one 360° photo** (equirectangular, 2:1) per room, as `panorama`.
+  bit of the side walls, floor and ceiling works best. The four photos are projected onto one
+  **wide 360° strip**: equirectangular, 360° across and 108° tall (54° above and below the
+  horizon), exactly 10:3, 4096 × 1229 or 8192 × 2458 (8192 when the photos have the detail),
+  horizon on the middle row, wall 1 at the centre column, left and right edges meeting in the
+  middle of wall 3 so there is no seam. Neighbouring walls cross-fade where both photos reach
+  past the corner and their exposure is evened out towards each corner; above and below the
+  photos the strip runs into the ceiling and floor colour. Saved as WebP at 2048, 4096 and
+  8192 px wide.
+- **Or one 360° photo** per room, as `panorama`: a full 2:1 equirectangular image, or a wide
+  strip (10:3 for 108°), whose vertical coverage is worked out from its shape.
 - JPEG, PNG, WebP, TIFF, AVIF or HEIF. Each photo is saved as WebP at 1024, 2048 and 4096 px
   wide (never upscaled), plus a 480×360 thumbnail.
 
@@ -88,7 +96,7 @@ no photos for (a bathroom, a balcony) are drawn on the plan and walked straight 
 
 | Field | What it is |
 | --- | --- |
-| `config` | `TourConfig`: the tour. Rooms with their plan outlines, one photo per visited room (`box` projection for four walls, `equirectangular` for a 360°), door hotspots with the room they lead to, the floor plan's doorways, windows and entrance, and the start photo. |
+| `config` | `TourConfig`: the tour. Rooms with their plan outlines, one `equirectangular` photo per visited room (the stitched strip for four walls, with `latScale: 0.6, horizon: 0.5, maxFov: 108, maxPitch: 0`), door hotspots with the room they lead to, the floor plan's doorways, windows and entrance, and the start photo. |
 | `manifest` | `PhotoManifest`: per photo, its size, available widths and a tiny blurred placeholder (`data:` URL) to show while it loads. |
 | `images` | `{ path, data, contentType }[]`: every image the config refers to. Store each so it is served at `path`. |
 | `builder` | `TourBuilder`: the editable state the tour came from (rooms, centres, wall-1 bearings, doors). Change it and call `generateTour(builder, title, { readImage })` to regenerate. |
@@ -105,7 +113,12 @@ Plan coordinates are in tenths of a metre; yaw angles are degrees clockwise from
 - `extractReleveu(pdf)`: the same without the AI fallback.
 - `builderFromReleveu(releveu, file, previous)`, `defaultYaws(builder)`, `builderProblems(builder)`,
   `generateTour(builder, title, { readImage, onProgress })`, `builderFromTour(tour)`.
-- `processPhoto(buffer, name, dir)`: WebP variants and thumbnail of one photo.
+- `processPhoto(buffer, name, dir, widths?)`: WebP variants and thumbnail of one photo.
+- `wallsToStrip(walls, { width? })`: four wall photos (`{ data, span?, horizon? }`) as one wide
+  360° strip (PNG); `STRIP` holds its format and viewer projection, `projectionForPanorama(w, h)`
+  the projection for an uploaded panorama.
+- `generateTour` stitches wall photos only when given `writeImage(file)` to store the strip;
+  without it a room's walls are shown as a `box` of four flat images, as before.
 - PDF internals: `readPdf(pdf)` (text and vector paths), `parseTable(texts)`, `detectRooms(page, rows, scale)`,
   `blueprintSvg(page)` (the plan's linework as SVG), and the outline helpers `trace` and `simplify`.
 - All types: `TourConfig`, `TourPhoto`, `Projection`, `Hotspot`, `FloorPlan`, `PhotoManifest`, …

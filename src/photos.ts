@@ -23,16 +23,18 @@ async function decoded(data: Buffer) {
 }
 
 /**
- * Turns one photo into the WebP sizes the viewer loads (`${base}-${width}.webp`, up to 4096 wide)
- * and a 480×360 thumbnail (`${base}-thumb.webp`). The name carries a hash of the pixels.
+ * Turns one photo into the WebP sizes the viewer loads (`${base}-${width}.webp`, by default up to
+ * 4096 wide, never upscaled) and a 480×360 thumbnail (`${base}-thumb.webp`). The name carries a
+ * hash of the pixels.
  */
 export async function processPhoto(
   data: Buffer,
   name: string,
   dir = "",
+  variantWidths: number[] = VARIANT_WIDTHS,
 ): Promise<{ image: PhotoImage; files: OutputFile[] }> {
   const { data: raw, info } = await (await decoded(data)).toBuffer({ resolveWithObject: true });
-  const widths = [...new Set(VARIANT_WIDTHS.map((w) => Math.min(w, info.width)))].sort((a, b) => a - b);
+  const widths = [...new Set(variantWidths.map((w) => Math.min(w, info.width)))].sort((a, b) => a - b);
   const base = `${dir.replace(/\/$/, "")}/${safe(name)}-${digest(data)}`;
   const file = async (suffix: string, img: Sharp): Promise<OutputFile> => ({
     path: `${base}-${suffix}.webp`,

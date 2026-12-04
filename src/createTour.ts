@@ -108,6 +108,9 @@ export async function createTour(input: CreateTourInput): Promise<CreateTourResu
       if (!data) throw new Error(`No image at ${path}`);
       return data;
     },
+    writeImage: async (file) => {
+      images.push(file);
+    },
     onProgress: (f, step) => progress(0.6 + f * 0.4, step),
   });
   return { ...tour, images, builder };

@@ -46,7 +46,17 @@ test("images only: three rooms around a hall", async () => {
   assert.equal(config.startPhotoId, "hol-box");
   assert.ok(reachable(config));
   assert.equal(config.photos[0].hotspots.length, 2);
-  assert.equal(config.photos[0].projection.kind, "box");
+  // Four wall photos become one wide 360° strip: 10:3, 108° tall, horizon on the middle row.
+  assert.deepEqual(config.photos[0].projection, {
+    kind: "equirectangular",
+    latScale: 0.6,
+    horizon: 0.5,
+    maxFov: 108,
+    maxPitch: 0,
+  });
+  assert.equal(config.photos[0].image.width, 4096);
+  assert.equal(config.photos[0].image.height, 1229);
+  assert.equal(manifest[config.photos[0].id].projection, "equirectangular");
   assert.equal(config.photos[2].projection.kind, "equirectangular");
   for (const p of config.photos) assert.ok(manifest[p.id].blurDataURL.startsWith("data:image/webp"));
   // Every image path the config names is among the returned files.
