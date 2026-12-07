@@ -1,93 +1,96 @@
-import sharp, { type Sharp } from "sharp";
-import { seamBlend, type Band } from "./seam";
+import sharp from "sharp";
+import { STRIP } from "./stitch";
 
-export interface GeminiPolisherOptions {
+export interface GeminiPanoramaOptions {
   /** A Gemini API key (Google AI Studio). */
   apiKey: string;
   /** Default "gemini-3-pro-image-preview" (Nano Banana Pro). */
   model?: string;
   /** Output size asked for: "2K" or "4K" (default). */
   imageSize?: "2K" | "4K";
-  /** Below this likeness to the stitched strip (0 to 1), the redraw is rejected. Default 0.6. */
-  minLikeness?: number;
   fetch?: typeof fetch;
 }
 
+/** Changes whenever the drawing asked for changes, so cached drawings can be told apart. */
+export const PANORAMA_VERSION = 1;
+
+/** Below this likeness to the stitched strip, a drawn 360° has moved the room and is not used. */
+export const MIN_LIKENESS = 0.65;
+
 const PROMPT = [
-  "This is a 360° equirectangular panorama of one room, stitched from four photos taken from the",
-  "middle of the room. Its right edge continues into its left edge. Redraw it as one seamless",
-  "photograph of the same room. Keep every object, its position, size, shape and colour, the walls,",
-  "windows, doors, ceiling and floor exactly where they are. Only remove visible joins, doubled or",
-  "cut-off objects at the joins and colour steps, continuing walls, ceiling and floor naturally.",
-  "Do not add, remove or move furniture. Keep the flat grey bands at the top and bottom flat grey.",
+  "These four photos were taken from one spot in the middle of a room, turning right by a quarter",
+  "turn each time: photo 1 is wall 1, photo 2 wall 2, photo 3 wall 3, photo 4 wall 4.",
+  "Neighbouring photos overlap: the right edge of one photo and the left edge of the next show the",
+  "same corner of the room.",
+  "Create the full 360° equirectangular panorama that a 360° camera on that spot would take: the",
+  "whole width is 360°, the horizon runs across the middle, wall 1 is in the centre, wall 2 to its",
+  "right, wall 4 to its left, and wall 3 is split between the right and left edges, which must meet",
+  "seamlessly.",
+  "Use the photos exactly as they are: do not change, move, resize, add or remove anything in the",
+  "room. Change only the joins: where neighbouring photos overlap, merge them so each corner and",
+  "everything near it appears once, with ceiling light tracks, the ceiling edge, skirting and floor",
+  "continuing unbroken.",
+  "Above and below what the photos show, continue the ceiling and floor plainly.",
 ].join(" ");
 
-/** Share of the strip's width repeated on the right, so the model sees the wrap-around. */
-const WRAP = 0.1;
-/** Widest ratio Gemini draws. */
-const RATIO = 21 / 9;
-const GREY = { r: 128, g: 128, b: 128 };
+/** Share of the width at each edge over which the colour step where the 360° closes is evened out. */
+const WRAP_EASE = 0.03;
 
-/** The strip with its first columns repeated on the right, padded grey to 21:9. */
-export async function prepareStrip(png: Buffer) {
-  const meta = await sharp(png).metadata();
-  const width = meta.width!,
-    height = meta.height!;
-  const extra = Math.round(width * WRAP);
-  const wide = width + extra;
-  const tall = Math.max(height, Math.round(wide / RATIO));
-  const top = Math.floor((tall - height) / 2);
-  const head = await sharp(png).extract({ left: 0, top: 0, width: extra, height }).toBuffer();
-  const image = await sharp({ create: { width: wide, height: tall, channels: 3, background: GREY } })
-    .composite([
-      { input: png, left: 0, top },
-      { input: head, left: width, top },
-    ])
-    .jpeg({ quality: 92 })
-    .toBuffer();
-  return { image, width, height, extra, wide, tall, top };
-}
-
-async function band(img: Sharp, left: number, width: number, height: number): Promise<Band> {
-  const { data } = await img
-    .clone()
-    .extract({ left, top: 0, width, height })
-    .removeAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  return { w: width, h: height, px: Float32Array.from(data) };
+interface GeminiPart {
+  text?: string;
+  thought?: boolean;
+  inlineData?: { mimeType: string; data: string };
 }
 
 /**
- * Takes the redrawn picture back to the strip: grey padding cut off, the original size, and the
- * repeated columns joined onto the start along the best cut so the 360° closes without a seam.
+ * Evens out the colour where the left and right edges meet: per row, the difference between the
+ * last and first columns is shared out over a few percent of the width on either side.
  */
-export async function restoreStrip(drawn: Buffer, prep: Awaited<ReturnType<typeof prepareStrip>>) {
-  const { width, height, extra, wide, tall, top } = prep;
-  const { data, info } = await sharp(drawn)
-    .removeAlpha()
-    .resize(wide, tall, { fit: "fill", kernel: "lanczos3" })
-    .extract({ left: 0, top, width: wide, height })
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  const all = sharp(data, { raw: { width: info.width, height, channels: 3 } });
-  // The repeated columns run on from the right edge, the originals into the rest of the strip.
-  const joined = seamBlend(await band(all, width, extra, height), await band(all, 0, extra, height));
-  const out = await all.clone().extract({ left: 0, top: 0, width, height }).raw().toBuffer();
-  for (let y = 0; y < height; y++)
-    for (let x = 0; x < extra; x++)
-      for (let c = 0; c < 3; c++) {
-        const v = Math.round(joined.px[(y * extra + x) * 3 + c]);
-        out[(y * width + x) * 3 + c] = Math.min(255, Math.max(0, v));
+export async function closeWrap(image: Buffer): Promise<Buffer> {
+  const { data, info } = await sharp(image).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width: w, height: h } = info;
+  const ease = Math.max(2, Math.round(w * WRAP_EASE));
+  const edge = 3;
+  for (let y = 0; y < h; y++)
+    for (let c = 0; c < 3; c++) {
+      let left = 0,
+        right = 0;
+      for (let x = 0; x < edge; x++) {
+        left += data[(y * w + x) * 3 + c];
+        right += data[(y * w + w - 1 - x) * 3 + c];
       }
-  return sharp(out, { raw: { width, height, channels: 3 } }).withIccProfile("srgb").png().toBuffer();
+      const step = (left - right) / edge / 2;
+      for (let x = 0; x < ease; x++) {
+        const t = 1 - x / ease;
+        const share = t * t * step;
+        const l = (y * w + x) * 3 + c,
+          r = (y * w + w - 1 - x) * 3 + c;
+        data[l] = Math.min(255, Math.max(0, Math.round(data[l] - share)));
+        data[r] = Math.min(255, Math.max(0, Math.round(data[r] + share)));
+      }
+    }
+  return sharp(data, { raw: { width: w, height: h, channels: 3 } })
+    .withIccProfile("srgb")
+    .jpeg({ quality: 95, chromaSubsampling: "4:4:4" })
+    .toBuffer();
 }
 
-/** How alike two images are in layout: correlation of small greyscale copies, −1 to 1. */
-export async function likeness(a: Buffer, b: Buffer) {
+/**
+ * How alike a drawn 360° is to the stitched strip, over the strip's 108° band: correlation of
+ * small greyscale copies, −1 to 1. A drawing that moved or rearranged the room scores low.
+ */
+export async function panoramaLikeness(strip: Buffer, drawn: Buffer) {
+  const meta = await sharp(drawn).metadata();
+  const w = meta.width!,
+    h = meta.height!;
+  const cover = Math.min(180, (360 * h) / w);
+  const keep = Math.min(h, Math.round((h * STRIP.halfHeight * 2) / cover));
+  const band = await sharp(drawn)
+    .extract({ left: 0, top: Math.round((h - keep) / 2), width: w, height: keep })
+    .toBuffer();
   const small = (img: Buffer) =>
-    sharp(img).resize(256, 77, { fit: "fill" }).greyscale().blur(1).raw().toBuffer();
-  const [x, y] = await Promise.all([small(a), small(b)]);
+    sharp(img).resize(256, 77, { fit: "fill" }).greyscale().blur(1.5).raw().toBuffer();
+  const [x, y] = await Promise.all([small(strip), small(band)]);
   let sx = 0,
     sy = 0,
     sxy = 0,
@@ -105,26 +108,25 @@ export async function likeness(a: Buffer, b: Buffer) {
   return cov / Math.sqrt((sxx - (sx * sx) / n) * (syy - (sy * sy) / n) || 1);
 }
 
-interface GeminiPart {
-  text?: string;
-  thought?: boolean;
-  inlineData?: { mimeType: string; data: string };
-}
-
 /**
- * A `polishStrip` that has Gemini redraw each stitched strip as one seamless photo of the room,
- * keeping its layout. Rejects a redraw that strays too far from the strip.
+ * A `drawPanorama` that has Gemini draw a room's full 360° from its four wall photos, changing
+ * only the joins, at 21:9 (360° × about 154°). The edges are evened out so the 360° closes.
  */
-export function geminiPolisher(options: GeminiPolisherOptions) {
-  const {
-    apiKey,
-    model = "gemini-3-pro-image-preview",
-    imageSize = "4K",
-    minLikeness = 0.6,
-    fetch: call = fetch,
-  } = options;
-  return async (png: Buffer): Promise<Buffer> => {
-    const prep = await prepareStrip(png);
+export function geminiPanorama(options: GeminiPanoramaOptions) {
+  const { apiKey, model = "gemini-3-pro-image-preview", imageSize = "4K", fetch: call = fetch } = options;
+  return async (walls: Buffer[]): Promise<Buffer> => {
+    if (walls.length !== 4) throw new Error("Give exactly 4 wall photos");
+    const photos = await Promise.all(
+      walls.map(async (w) =>
+        (
+          await sharp(w, { limitInputPixels: 120_000_000 })
+            .rotate()
+            .resize({ width: 1536, withoutEnlargement: true })
+            .jpeg({ quality: 90 })
+            .toBuffer()
+        ).toString("base64"),
+      ),
+    );
     const res = await call(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
@@ -135,7 +137,7 @@ export function geminiPolisher(options: GeminiPolisherOptions) {
             {
               parts: [
                 { text: PROMPT },
-                { inlineData: { mimeType: "image/jpeg", data: prep.image.toString("base64") } },
+                ...photos.map((data) => ({ inlineData: { mimeType: "image/jpeg", data } })),
               ],
             },
           ],
@@ -156,9 +158,6 @@ export function geminiPolisher(options: GeminiPolisherOptions) {
       const why = body.candidates?.[0]?.finishReason ?? parts.find((p) => p.text)?.text ?? "no image";
       throw new Error(`Gemini returned no image: ${String(why).slice(0, 200)}`);
     }
-    const strip = await restoreStrip(Buffer.from(picture.data, "base64"), prep);
-    const alike = await likeness(png, strip);
-    if (alike < minLikeness) throw new Error(`Gemini changed the room too much (likeness ${alike.toFixed(2)})`);
-    return strip;
+    return closeWrap(Buffer.from(picture.data, "base64"));
   };
 }

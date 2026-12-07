@@ -1,108 +1,109 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import sharp from "sharp";
-import { createTour, geminiPolisher } from "../src";
+import { createTour, geminiPanorama, wallsToStrip } from "../src";
+import { closeWrap, panoramaLikeness } from "../src/tour/polish";
 
-/** A 360° strip whose right edge runs on into its left, as a stitched one does. */
-const strip = async () =>
-  sharp(await readFile(new URL("./fixtures/loft-360.webp", import.meta.url)))
-    .removeAlpha()
-    .resize(2048, 614, { fit: "fill" })
+const COLOURS = [
+  [200, 40, 40],
+  [40, 200, 40],
+  [40, 40, 200],
+  [200, 200, 40],
+] as const;
+const wall = (k: number) =>
+  sharp({
+    create: { width: 1600, height: 1200, channels: 3, background: { r: COLOURS[k][0], g: COLOURS[k][1], b: COLOURS[k][2] } },
+  })
     .png()
     .toBuffer();
+const fourWalls = async () => (await Promise.all([0, 1, 2, 3].map(wall))) as [Buffer, Buffer, Buffer, Buffer];
 
-/** Stands in for Gemini: answers with `draw` applied to the image it was sent, at 21:9 "4K". */
-function fakeGemini(draw: (sent: Buffer) => Promise<Buffer>, status = 200) {
-  const calls: unknown[] = [];
+/** A drawn 360° as Gemini answers: the strip's layout, taller (21:9), plain above and below. */
+async function drawnLike(strip: Buffer) {
+  const w = 2100,
+    h = 900,
+    band = Math.round((h * 108) / 154);
+  const middle = await sharp(strip).resize(w, band, { fit: "fill" }).toBuffer();
+  return sharp({ create: { width: w, height: h, channels: 3, background: { r: 230, g: 225, b: 220 } } })
+    .composite([{ input: middle, left: 0, top: Math.round((h - band) / 2) }])
+    .jpeg()
+    .toBuffer();
+}
+
+function fakeGemini(answer: () => Promise<Buffer>, status = 200) {
+  const calls: { contents: { parts: { text?: string; inlineData?: unknown }[] }[]; generationConfig: unknown }[] = [];
   const call = (async (_url: string, init: { body: string }) => {
-    const body = JSON.parse(init.body);
-    calls.push(body);
+    calls.push(JSON.parse(init.body));
     if (status !== 200) return new Response("quota", { status });
-    const sent = Buffer.from(body.contents[0].parts[1].inlineData.data, "base64");
-    const out = await sharp(await draw(sent)).resize(5040, 2160, { fit: "fill" }).png().toBuffer();
-    return Response.json({
-      candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: out.toString("base64") } }] } }],
-    });
+    const data = (await answer()).toString("base64");
+    return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/jpeg", data } }] } }] });
   }) as unknown as typeof fetch;
   return { call, calls };
 }
 
-async function columns(png: Buffer) {
-  const { data, info } = await sharp(png).greyscale().raw().toBuffer({ resolveWithObject: true });
-  const at = (x: number, y: number) => data[y * info.width + x];
-  return { at, ...info };
-}
-
-test("a faithful redraw comes back the strip's size, closing round without a seam", async () => {
-  const input = await strip();
-  const gemini = fakeGemini(async (sent) => sent);
-  const out = await geminiPolisher({ apiKey: "k", fetch: gemini.call })(input);
-  assert.equal(gemini.calls.length, 1);
-  const req = gemini.calls[0] as { generationConfig: { imageConfig: { aspectRatio: string; imageSize: string } } };
-  assert.deepEqual(req.generationConfig.imageConfig, { aspectRatio: "21:9", imageSize: "4K" });
+test("Gemini gets the four photos and the wall order, and its 360° comes back", async () => {
+  const walls = await fourWalls();
+  const strip = (await wallsToStrip(walls.map((data) => ({ data })))).data;
+  const gemini = fakeGemini(() => drawnLike(strip));
+  const out = await geminiPanorama({ apiKey: "k", fetch: gemini.call })(walls);
+  const req = gemini.calls[0];
+  assert.deepEqual(req.generationConfig, {
+    responseModalities: ["IMAGE"],
+    imageConfig: { aspectRatio: "21:9", imageSize: "4K" },
+  });
+  assert.equal(req.contents[0].parts.filter((p) => p.inlineData).length, 4);
+  assert.match(req.contents[0].parts[0].text!, /wall 1 is in the centre, wall 2 to its\s+right/);
   const meta = await sharp(out).metadata();
-  assert.equal(meta.width, 2048);
-  assert.equal(meta.height, 614);
-  // Left and right edge columns meet: no bigger step than between neighbouring columns inside.
-  const { at, height } = await columns(out);
-  let wrap = 0,
-    inside = 0;
-  for (let y = 0; y < height; y++) {
-    wrap += Math.abs(at(0, y) - at(2047, y));
-    inside += Math.abs(at(1000, y) - at(1001, y));
-  }
-  assert.ok(wrap / height < Math.max(8, (inside / height) * 3), `wrap step ${wrap / height}, inside ${inside / height}`);
-});
-
-test("a redraw of a different room is rejected", async () => {
-  const noise = await sharp({ create: { width: 640, height: 274, channels: 3, background: "#000", noise: { type: "gaussian", mean: 128, sigma: 60 } } })
-    .png()
-    .toBuffer();
-  const gemini = fakeGemini(async () => noise);
-  await assert.rejects(geminiPolisher({ apiKey: "k", fetch: gemini.call })(await strip()), /changed the room/);
+  assert.equal(meta.width, 2100);
+  assert.ok((await panoramaLikeness(strip, out)) > 0.9);
 });
 
 test("an API error is reported", async () => {
-  const gemini = fakeGemini(async (sent) => sent, 429);
-  await assert.rejects(geminiPolisher({ apiKey: "k", fetch: gemini.call })(await strip()), /Gemini 429/);
+  const gemini = fakeGemini(fourWalls as never, 429);
+  await assert.rejects(geminiPanorama({ apiKey: "k", fetch: gemini.call })(await fourWalls()), /Gemini 429/);
 });
 
-const wall = (r: number, g: number, b: number) =>
-  sharp({ create: { width: 1600, height: 1200, channels: 3, background: { r, g, b } } }).png().toBuffer();
+test("the edges are evened out so the 360° closes", async () => {
+  const w = 400,
+    h = 50;
+  const px = Buffer.alloc(w * h * 3);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) px.fill(x < w / 2 ? 80 : 160, (y * w + x) * 3, (y * w + x) * 3 + 3);
+  const img = await sharp(px, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+  const { data } = await sharp(await closeWrap(img)).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const at = (x: number) => data[25 * w + x];
+  assert.ok(Math.abs(at(0) - at(w - 1)) < 8, `edges ${at(0)} and ${at(w - 1)}`);
+  assert.ok(Math.abs(at(100) - 80) < 6 && Math.abs(at(300) - 160) < 6, "the middle is untouched");
+});
 
-test("each four-wall room's strip goes through polishStrip, and a failure keeps the stitched one", async () => {
-  const walls = (await Promise.all([wall(200, 40, 40), wall(40, 200, 40), wall(40, 40, 200), wall(200, 200, 40)])) as [
-    Buffer,
-    Buffer,
-    Buffer,
-    Buffer,
-  ];
+test("a drawn 360° is used when it matches the stitch; otherwise the stitch is kept", async () => {
+  const walls = await fourWalls();
+  const strip = (await wallsToStrip(walls.map((data) => ({ data })))).data;
+  const noise = await sharp({ create: { width: 2100, height: 900, channels: 3, background: "#808080", noise: { type: "gaussian", mean: 128, sigma: 60 } } })
+    .jpeg()
+    .toBuffer();
   const seen: string[] = [];
-  const white = async (png: Buffer, room: { id: string }) => {
-    seen.push(room.id);
-    if (room.id === "b") throw new Error("down");
-    const { width, height } = await sharp(png).metadata();
-    return sharp({ create: { width: width!, height: height!, channels: 3, background: "#ffffff" } }).png().toBuffer();
-  };
   const tour = await createTour({
     title: "t",
     rooms: [
       { id: "a", name: "A", walls },
       { id: "b", name: "B", walls },
+      { id: "c", name: "C", walls },
     ],
     imageDir: "/x",
-    polishStrip: white,
+    drawPanorama: async (photos, room) => {
+      seen.push(room.id);
+      assert.equal(photos.length, 4);
+      if (room.id === "b") return noise;
+      if (room.id === "c") throw new Error("down");
+      return drawnLike(strip);
+    },
   });
-  assert.deepEqual(seen.sort(), ["a", "b"]);
-  const centre = async (room: string) => {
-    const photo = tour.config.photos.find((p) => p.roomId === room)!;
-    const file = tour.images.find((f) => f.path === `${photo.image.base}-2048.webp`)!;
-    const { data, info } = await sharp(file.data).raw().toBuffer({ resolveWithObject: true });
-    const i = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * info.channels;
-    return [...data.subarray(i, i + 3)];
-  };
-  assert.ok((await centre("a")).every((v) => v > 245), "room a uses the polished strip");
-  const b = await centre("b");
-  assert.ok(b[0] > 150 && b[1] < 90, `room b keeps its stitched strip: ${b}`);
+  assert.deepEqual(seen.sort(), ["a", "b", "c"]);
+  const photo = (id: string) => tour.config.photos.find((p) => p.roomId === id)!;
+  const lat = (id: string) => (photo(id).projection as { latScale?: number }).latScale ?? 1;
+  assert.equal(photo("a").image.width, 2100, "room a uses the drawn 360°");
+  assert.ok(lat("a") > 0.8, "with the drawing's taller coverage");
+  assert.equal(lat("b"), 0.6, "room b keeps the stitched strip");
+  assert.equal(lat("c"), 0.6, "room c keeps the stitched strip");
 });

@@ -11,6 +11,7 @@ import type {
   TourPhoto,
 } from "./types";
 import { doorsFrom } from "./doors";
+import { MIN_LIKENESS, panoramaLikeness } from "./polish";
 import { projectionForPanorama, STRIP, wallsToStrip } from "./stitch";
 import { processPhoto, type OutputFile } from "../photos";
 import type { Releveu } from "../releveu";
@@ -31,10 +32,11 @@ export interface GenerateOptions {
    */
   writeImage?: (file: OutputFile) => Promise<void>;
   /**
-   * Redraws a stitched strip (PNG in, image out, same view), e.g. `geminiPolisher` to smooth
-   * the joins with AI. Up to 3 rooms run at once; if it fails, the plain strip is kept.
+   * Draws a four-wall room's full 360° (equirectangular, wall 1 in the middle) from its photos,
+   * e.g. `geminiPanorama`. Up to 3 rooms run at once. If it fails, or the drawing does not match
+   * the stitched strip's layout, the stitched strip is used.
    */
-  polishStrip?: (png: Buffer, room: { id: string; name: string }) => Promise<Buffer>;
+  drawPanorama?: (walls: Buffer[], room: { id: string; name: string }) => Promise<Buffer>;
   onProgress?: (fraction: number, step: string) => void;
 }
 
@@ -276,7 +278,7 @@ async function blur(file: Buffer) {
 export async function generateTour(
   builder: TourBuilder,
   title: { ro: string; en: string },
-  { readImage, writeImage, polishStrip, onProgress }: GenerateOptions,
+  { readImage, writeImage, drawPanorama, onProgress }: GenerateOptions,
 ): Promise<GeneratedTour> {
   const progress = onProgress ?? (() => {});
   const problems = builderProblems(builder);
@@ -287,10 +289,10 @@ export async function generateTour(
   const photos: TourPhoto[] = [];
   const manifest: PhotoManifest = {};
 
-  // Each room's strip is made ahead, a few at a time, since polishing can take a minute.
-  const strips = new Map<string, Promise<Buffer>>();
+  // Each room's 360° is made ahead, a few at a time, since drawing one can take a minute.
+  const strips = new Map<string, Promise<{ data: Buffer; projection: Projection }>>();
   if (writeImage) {
-    const slot = limiter(polishStrip ? 3 : 1);
+    const slot = limiter(drawPanorama ? 3 : 1);
     for (const room of builder.rooms) {
       if (room.planOnly || panoramaOf(room)) continue;
       const walls = room.walls as BoxWall[];
@@ -306,13 +308,18 @@ export async function generateTour(
             return { data, span, horizon, fov, yaw };
           }),
         );
-        if (!polishStrip) return strip.data;
-        progress(at, `Polishing the 360° view of ${room.name.en}`);
+        const stitched = { data: strip.data, projection: { ...STRIP.projection } as Projection };
+        if (!drawPanorama) return stitched;
+        progress(at, `Drawing the 360° view of ${room.name.en}`);
         try {
-          return await polishStrip(strip.data, { id: room.id, name: room.name.en });
+          const drawn = await drawPanorama(largest, { id: room.id, name: room.name.en });
+          const alike = await panoramaLikeness(strip.data, drawn);
+          if (alike < MIN_LIKENESS) throw new Error(`it moved the room (likeness ${alike.toFixed(2)})`);
+          const { width, height } = await sharp(drawn).metadata();
+          return { data: drawn, projection: projectionForPanorama(width!, height!) as Projection };
         } catch (e) {
-          console.warn(`[tour-generator] ${room.id}: strip not polished, keeping it as stitched:`, e);
-          return strip.data;
+          console.warn(`[tour-generator] ${room.id}: drawn 360° not used, keeping the stitched one:`, e);
+          return stitched;
         }
       });
       made.catch(() => undefined);
@@ -367,7 +374,7 @@ export async function generateTour(
     if (writeImage) {
       // Four wall photos become one wide 360° strip, played like any other panorama.
       progress(index / builder.rooms.length, `Saving the 360° view of ${room.name.en}`);
-      const strip = await strips.get(room.id)!;
+      const { data: strip, projection } = await strips.get(room.id)!;
       const dir = walls[0].base.slice(0, walls[0].base.lastIndexOf("/"));
       const { image, files } = await processPhoto(
         strip,
@@ -382,7 +389,7 @@ export async function generateTour(
         roomId: room.id,
         title: room.name,
         image,
-        projection: { ...STRIP.projection },
+        projection,
         camera,
         hotspots,
       });
