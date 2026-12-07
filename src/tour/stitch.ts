@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import { alignWalls } from "./align";
+import { seamBlend, type Band } from "./seam";
 
 /**
  * The wide 360° strip the tour viewer plays: all the way round, 108° tall (54° above and below
@@ -41,6 +42,11 @@ export interface StitchOptions {
   /** Width of the strip, a power of two. Default: 8192 when the photos have the detail for it, else 4096. */
   width?: number;
   /**
+   * Where neighbouring photos overlap, join them along the cut where they agree best, blended per
+   * level of detail, instead of a short cross-fade. Default true.
+   */
+  seams?: boolean;
+  /**
    * Work out each photo's lens and aim from where neighbours overlap (see alignWalls), when no
    * wall gives `span` or `fov`. Default true.
    */
@@ -73,6 +79,11 @@ const QUARTER = Math.PI / 4;
 const HALF = Math.PI / 2;
 /** Angle before a corner over which a wall cross-fades into the next one where both cover it. */
 const BLEND = 0.12;
+/** Widest a corner's cut-and-blend band reaches either side of the corner, and its least width. */
+const BAND_REACH = (20 * Math.PI) / 180;
+const MIN_BAND = (2 * Math.PI) / 180;
+/** Kept off each photo's very edge, where resampling has nothing beyond it. */
+const EDGE_MARGIN = (0.5 * Math.PI) / 180;
 /** Bands at the top and bottom of each photo that stand for the ceiling and floor colour. */
 const EDGE_BAND = 0.03;
 
@@ -169,6 +180,9 @@ function lens(wall: WallInput, width: number) {
   const [s0, s1] = wall.span ?? [0, 1];
   return { cx: ((s0 + s1) / 2) * width, f: ((s1 - s0) / 2) * width, yaw: 0 };
 }
+
+/** An angle brought into [−π, π). */
+const wrap = (a: number) => a - 2 * Math.PI * Math.floor((a + Math.PI) / (2 * Math.PI));
 
 const clampGain = (g: number) => Math.min(1.33, Math.max(0.75, g));
 
@@ -284,6 +298,27 @@ export async function wallsToStrip(input: WallInput[], options: StitchOptions = 
     return 1 + (g - 1) * smoothstep(QUARTER * 0.25, QUARTER, Math.abs(phi));
   };
 
+  // Where each pair of neighbours overlaps, in the left wall's angles: those corners are joined
+  // by a cut instead of the cross-fade.
+  const reach = decoded.map((d) => ({
+    left: Math.atan((-0.5 - d.cx) / d.f) + d.yaw,
+    right: Math.atan((d.w - 0.5 - d.cx) / d.f) + d.yaw,
+  }));
+  const bands = [0, 1, 2, 3].map((j) => {
+    if (options.seams === false) return null;
+    const n = (j + 1) % 4;
+    const a0 = Math.max(QUARTER - BAND_REACH, reach[n].left + HALF + EDGE_MARGIN);
+    const a1 = Math.min(QUARTER + BAND_REACH, reach[j].right - EDGE_MARGIN);
+    if (a1 - a0 < MIN_BAND) return null;
+    const column = (a: number) => {
+      const lon = wrap(j * HALF + a);
+      return (lon / (2 * Math.PI) + 0.5) * W - 0.5;
+    };
+    const x0 = Math.ceil(column(a0)),
+      x1 = Math.floor(column(a1)) + 1;
+    return x1 - x0 >= 8 ? { j, n, x0, x1 } : null;
+  });
+
   // Per column: which wall, the angle from its centre, and the gain there.
   const colWall = new Int8Array(W);
   const colTan = new Float64Array(W);
@@ -298,7 +333,8 @@ export async function wallsToStrip(input: WallInput[], options: StitchOptions = 
     colWall[x] = k;
     colTan[x] = Math.tan(phi - decoded[k].yaw);
     colSec[x] = 1 / Math.cos(phi - decoded[k].yaw);
-    colFade[x] = 0.5 * smoothstep(QUARTER - BLEND, QUARTER, Math.abs(phi));
+    const corner = phi > 0 ? k : (k + 3) % 4;
+    colFade[x] = bands[corner] ? 0 : 0.5 * smoothstep(QUARTER - BLEND, QUARTER, Math.abs(phi));
     for (let c = 0; c < 3; c++) colGain[x * 3 + c] = gainAt(k, phi, c);
   }
 
@@ -345,6 +381,41 @@ export async function wallsToStrip(input: WallInput[], options: StitchOptions = 
         for (let c = 0; c < 3; c++) out[i + c] = Math.round(flat[c]);
       }
     }
+  }
+
+  // Each overlapping corner: both photos rendered over the band, joined along the best cut.
+  for (const band of bands) {
+    if (!band) continue;
+    const { j, n, x0, x1 } = band;
+    const bw = x1 - x0;
+    const left: Band = { w: bw, h: H, px: new Float32Array(bw * H * 3) };
+    const right: Band = { w: bw, h: H, px: new Float32Array(bw * H * 3) };
+    for (let bx = 0; bx < bw; bx++) {
+      const lon = ((x0 + bx + 0.5) / W - 0.5) * 2 * Math.PI;
+      const pj = wrap(lon - j * HALF),
+        pn = pj - HALF;
+      const tj = Math.tan(pj - decoded[j].yaw),
+        sj = 1 / Math.cos(pj - decoded[j].yaw);
+      const tn = Math.tan(pn - decoded[n].yaw),
+        sn = 1 / Math.cos(pn - decoded[n].yaw);
+      for (let y = 0; y < H; y++) {
+        const rise = Math.tan((0.5 - (y + 0.5) / H) * 2 * halfHeight);
+        const hasA = sample(decoded[j], tj, sj, rise, plain, a);
+        const hasB = sample(decoded[n], tn, sn, rise, plain, b);
+        const i = (y * bw + bx) * 3;
+        for (let c = 0; c < 3; c++) {
+          const va = a[c] * gainAt(j, pj, c),
+            vb = b[c] * gainAt(n, pn, c);
+          left.px[i + c] = hasA ? va : vb;
+          right.px[i + c] = hasB ? vb : va;
+        }
+      }
+    }
+    const joined = seamBlend(left, right);
+    for (let y = 0; y < H; y++)
+      for (let bx = 0; bx < bw; bx++)
+        for (let c = 0; c < 3; c++)
+          out[(y * W + x0 + bx) * 3 + c] = Math.round(joined.px[(y * bw + bx) * 3 + c]);
   }
 
   const data = await sharp(Buffer.from(out.buffer), { raw: { width: W, height: H, channels: 3 } })

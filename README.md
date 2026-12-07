@@ -84,8 +84,10 @@ no photos for (a bathroom, a balcony) are drawn on the plan and walked straight 
   middle of wall 3 so there is no seam. The photos' field of view, where each one points and its
   eye level are worked out by matching neighbouring photos where they overlap (the four turns
   must add up to a full circle), so the walls join without a step; this needs photos wider than
-  90°, such as a phone's 0.5× lens. Photos that do not overlap are each spread over their wall's
-  90°, as before. Neighbouring walls cross-fade where both photos reach
+  90°, such as a phone's 0.5× lens. Where neighbours overlap, each corner is cut along the line where the
+  two photos agree best, so nothing shows twice, then blended per level of detail with their
+  colour evened out, so the join does not show. Photos that do not overlap are each spread over
+  their wall's 90° as before, and neighbouring walls cross-fade where both photos reach
   past the corner and their exposure is evened out towards each corner; above and below the
   photos the strip runs into the ceiling and floor colour. Saved as WebP at 2048, 4096 and
   8192 px wide.
