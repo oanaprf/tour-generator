@@ -30,6 +30,21 @@ async function drawnLike(strip: Buffer) {
     .toBuffer();
 }
 
+/** The same drawing in the prompt's layout: turned half way round, wall 3 in the centre. */
+async function halfTurned(img: Buffer) {
+  const { width: w, height: h } = await sharp(img).metadata();
+  const half = Math.floor(w! / 2);
+  const part = (left: number, width: number) =>
+    sharp(img).extract({ left, top: 0, width, height: h! }).toBuffer();
+  return sharp({ create: { width: w!, height: h!, channels: 3, background: "#000" } })
+    .composite([
+      { input: await part(half, w! - half), left: 0, top: 0 },
+      { input: await part(0, half), left: w! - half, top: 0 },
+    ])
+    .jpeg()
+    .toBuffer();
+}
+
 function fakeGemini(answer: () => Promise<Buffer>, status = 200) {
   const calls: { contents: { parts: { text?: string; inlineData?: unknown }[] }[]; generationConfig: unknown }[] = [];
   const call = (async (_url: string, init: { body: string }) => {
@@ -44,7 +59,7 @@ function fakeGemini(answer: () => Promise<Buffer>, status = 200) {
 test("Gemini gets the four photos and the wall order, and its 360° comes back", async () => {
   const walls = await fourWalls();
   const strip = (await wallsToStrip(walls.map((data) => ({ data })))).data;
-  const gemini = fakeGemini(() => drawnLike(strip));
+  const gemini = fakeGemini(async () => halfTurned(await drawnLike(strip)));
   const out = await geminiPanorama({ apiKey: "k", fetch: gemini.call })(walls);
   const req = gemini.calls[0];
   assert.deepEqual(req.generationConfig, {
@@ -52,9 +67,9 @@ test("Gemini gets the four photos and the wall order, and its 360° comes back",
     imageConfig: { aspectRatio: "21:9", imageSize: "4K" },
   });
   assert.equal(req.contents[0].parts.filter((p) => p.inlineData).length, 4);
-  assert.match(req.contents[0].parts[0].text!, /wall 1 is in the centre, wall 2 to its\s+right/);
+  assert.match(req.contents[0].parts[0].text!, /Image 3 must occupy the center of the panorama/);
   const meta = await sharp(out).metadata();
-  assert.equal(meta.width, 2100);
+  assert.deepEqual([meta.width, meta.height], [2100, 630], "cropped to the strip's 10:3");
   assert.ok((await panoramaLikeness(strip, out)) > 0.9);
 });
 
