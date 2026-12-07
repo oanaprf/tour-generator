@@ -56,7 +56,7 @@ test("a faithful redraw comes back the strip's size, closing round without a sea
 });
 
 test("a redraw of a different room is rejected", async () => {
-  const noise = await sharp({ create: { width: 640, height: 274, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 60 } } })
+  const noise = await sharp({ create: { width: 640, height: 274, channels: 3, background: "#000", noise: { type: "gaussian", mean: 128, sigma: 60 } } })
     .png()
     .toBuffer();
   const gemini = fakeGemini(async () => noise);
