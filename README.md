@@ -81,7 +81,11 @@ no photos for (a bathroom, a balcony) are drawn on the plan and walked straight 
   **wide 360° strip**: equirectangular, 360° across and 108° tall (54° above and below the
   horizon), exactly 10:3, 4096 × 1229 or 8192 × 2458 (8192 when the photos have the detail),
   horizon on the middle row, wall 1 at the centre column, left and right edges meeting in the
-  middle of wall 3 so there is no seam. Neighbouring walls cross-fade where both photos reach
+  middle of wall 3 so there is no seam. The photos' field of view, where each one points and its
+  eye level are worked out by matching neighbouring photos where they overlap (the four turns
+  must add up to a full circle), so the walls join without a step; this needs photos wider than
+  90°, such as a phone's 0.5× lens. Photos that do not overlap are each spread over their wall's
+  90°, as before. Neighbouring walls cross-fade where both photos reach
   past the corner and their exposure is evened out towards each corner; above and below the
   photos the strip runs into the ceiling and floor colour. Saved as WebP at 2048, 4096 and
   8192 px wide.
@@ -114,8 +118,9 @@ Plan coordinates are in tenths of a metre; yaw angles are degrees clockwise from
 - `builderFromReleveu(releveu, file, previous)`, `defaultYaws(builder)`, `builderProblems(builder)`,
   `generateTour(builder, title, { readImage, onProgress })`, `builderFromTour(tour)`.
 - `processPhoto(buffer, name, dir, widths?)`: WebP variants and thumbnail of one photo.
-- `wallsToStrip(walls, { width? })`: four wall photos (`{ data, span?, horizon? }`) as one wide
-  360° strip (PNG); `STRIP` holds its format and viewer projection, `projectionForPanorama(w, h)`
+- `wallsToStrip(walls, { width?, align? })`: four wall photos (`{ data, span?, horizon?, fov?, yaw? }`)
+  as one wide 360° strip (PNG), aligned automatically unless a wall gives `span` or `fov`;
+  `alignWalls(photos)` returns each photo's `{ fov, yaw, horizon }`, or null when they do not overlap; `STRIP` holds its format and viewer projection, `projectionForPanorama(w, h)`
   the projection for an uploaded panorama.
 - `generateTour` stitches wall photos only when given `writeImage(file)` to store the strip;
   without it a room's walls are shown as a `box` of four flat images, as before.

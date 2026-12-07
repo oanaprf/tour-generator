@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { alignWalls } from "./align";
 
 /**
  * The wide 360° strip the tour viewer plays: all the way round, 108° tall (54° above and below
@@ -30,11 +31,20 @@ export interface WallInput {
   span?: [number, number];
   /** Image row at eye level, 0 (top) to 1 (bottom). Default 0.5. */
   horizon?: number;
+  /** Horizontal field of view in degrees. When set, it places the photo instead of `span`. */
+  fov?: number;
+  /** With `fov`: degrees the photo points right (+) or left (−) of its wall's centre. */
+  yaw?: number;
 }
 
 export interface StitchOptions {
   /** Width of the strip, a power of two. Default: 8192 when the photos have the detail for it, else 4096. */
   width?: number;
+  /**
+   * Work out each photo's lens and aim from where neighbours overlap (see alignWalls), when no
+   * wall gives `span` or `fov`. Default true.
+   */
+  align?: boolean;
 }
 
 export interface Strip {
@@ -52,6 +62,8 @@ interface Wall {
   cx: number;
   cy: number;
   f: number;
+  /** Radians the photo points right of its wall's centre. */
+  yaw: number;
   /** Per-channel colour at the top and bottom edge of each column, blurred along the edge. */
   top: Float32Array;
   bottom: Float32Array;
@@ -148,6 +160,16 @@ function sample(
   return true;
 }
 
+/** Centre column, pixels per unit of tan(angle) and aim of a photo `width` pixels wide. */
+function lens(wall: WallInput, width: number) {
+  if (wall.fov != null) {
+    const f = width / 2 / Math.tan((wall.fov * Math.PI) / 360);
+    return { cx: width / 2, f, yaw: ((wall.yaw ?? 0) * Math.PI) / 180 };
+  }
+  const [s0, s1] = wall.span ?? [0, 1];
+  return { cx: ((s0 + s1) / 2) * width, f: ((s1 - s0) / 2) * width, yaw: 0 };
+}
+
 const clampGain = (g: number) => Math.min(1.33, Math.max(0.75, g));
 
 /**
@@ -158,17 +180,26 @@ const clampGain = (g: number) => Math.min(1.33, Math.max(0.75, g));
  * corner, and the parts above and below the photos run into the ceiling and floor colour.
  * The left and right edges meet in the middle of wall 3, so the seam is invisible.
  */
-export async function wallsToStrip(walls: WallInput[], options: StitchOptions = {}): Promise<Strip> {
-  if (walls.length !== 4) throw new Error("Give exactly 4 wall photos");
+export async function wallsToStrip(input: WallInput[], options: StitchOptions = {}): Promise<Strip> {
+  if (input.length !== 4) throw new Error("Give exactly 4 wall photos");
+  const placed = input.some((w) => w.span || w.fov != null);
+  const aligned =
+    options.align !== false && !placed ? await alignWalls(input.map((w) => w.data)) : null;
+  const walls = aligned
+    ? input.map((w, k) => ({
+        ...w,
+        fov: aligned[k].fov,
+        yaw: aligned[k].yaw,
+        horizon: w.horizon ?? aligned[k].horizon,
+      }))
+    : input;
   const metas = await Promise.all(
     walls.map((w) => sharp(w.data, { limitInputPixels: 120_000_000 }).rotate().metadata()),
   );
   // Pixels per radian at the centre of each wall: the detail the photo carries.
-  const density = walls.map((wall, k) => {
-    const [s0, s1] = wall.span ?? [0, 1];
-    const width = metas[k].autoOrient?.width ?? metas[k].width ?? 1;
-    return ((s1 - s0) * width) / 2;
-  });
+  const density = walls.map(
+    (wall, k) => lens(wall, metas[k].autoOrient?.width ?? metas[k].width ?? 1).f,
+  );
   const W =
     options.width ??
     (Math.min(...density) * 2 * Math.PI >= 6144 ? 8192 : 4096);
@@ -179,7 +210,6 @@ export async function wallsToStrip(walls: WallInput[], options: StitchOptions = 
   // Decode each photo, shrinking it to about the strip's detail so sampling does not alias.
   const decoded: Wall[] = await Promise.all(
     walls.map(async (wall, k) => {
-      const [s0, s1] = wall.span ?? [0, 1];
       const horizon = wall.horizon ?? 0.5;
       const scale = Math.min(1, (target * 1.25) / density[k]);
       let image = sharp(wall.data, { limitInputPixels: 120_000_000 })
@@ -194,13 +224,15 @@ export async function wallsToStrip(walls: WallInput[], options: StitchOptions = 
         h = info.height;
       const band = Math.max(1, Math.round(h * EDGE_BAND));
       const radius = Math.max(2, Math.round(w * 0.03));
+      const { cx, f, yaw } = lens(wall, w);
       return {
         px,
         w,
         h,
-        cx: ((s0 + s1) / 2) * w - 0.5,
+        cx: cx - 0.5,
         cy: horizon * h - 0.5,
-        f: ((s1 - s0) / 2) * w,
+        f,
+        yaw,
         top: edgeColours(px, w, 0, band, radius),
         bottom: edgeColours(px, w, h - band, h, radius),
       };
@@ -215,9 +247,10 @@ export async function wallsToStrip(walls: WallInput[], options: StitchOptions = 
   // Exposure at each corner: the mean colour just inside it on either side, over the rows both
   // photos cover. Each side is scaled to meet halfway.
   const tmp = new Float32Array(3);
-  const cornerMean = (wall: Wall, phi: number) => {
+  const cornerMean = (wall: Wall, wallPhi: number) => {
     const m = [0, 0, 0];
     let n = 0;
+    const phi = wallPhi - wall.yaw;
     for (let i = 0; i <= 40; i++) {
       const rise = -0.35 + (i / 40) * 0.7;
       const t = Math.tan(phi),
@@ -263,8 +296,8 @@ export async function wallsToStrip(walls: WallInput[], options: StitchOptions = 
     const phi = lon - q * HALF;
     const k = ((q % 4) + 4) % 4;
     colWall[x] = k;
-    colTan[x] = Math.tan(phi);
-    colSec[x] = 1 / Math.cos(phi);
+    colTan[x] = Math.tan(phi - decoded[k].yaw);
+    colSec[x] = 1 / Math.cos(phi - decoded[k].yaw);
     colFade[x] = 0.5 * smoothstep(QUARTER - BLEND, QUARTER, Math.abs(phi));
     for (let c = 0; c < 3; c++) colGain[x * 3 + c] = gainAt(k, phi, c);
   }
@@ -291,7 +324,8 @@ export async function wallsToStrip(walls: WallInput[], options: StitchOptions = 
         const side = phi > 0 ? 1 : -1;
         const n = (k + side + 4) % 4;
         const nphi = phi - side * HALF;
-        if (sample(decoded[n], Math.tan(nphi), 1 / Math.cos(nphi), rise, plain, b)) {
+        const aim = nphi - decoded[n].yaw;
+        if (sample(decoded[n], Math.tan(aim), 1 / Math.cos(aim), rise, plain, b)) {
           for (let c = 0; c < 3; c++) b[c] *= gainAt(n, nphi, c);
           const t = own ? fade : 1;
           for (let c = 0; c < 3; c++) out[i + c] = Math.round(a[c] * (1 - t) + b[c] * t);

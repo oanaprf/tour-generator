@@ -333,7 +333,10 @@ export async function generateTour(
         walls.map((w) => readImage(`${w.base}-${Math.max(...w.widths)}.webp`)),
       );
       const strip = await wallsToStrip(
-        largest.map((data, k) => ({ data, span: walls[k].span, horizon: walls[k].horizon })),
+        largest.map((data, k) => {
+          const { span, horizon, fov, yaw } = walls[k];
+          return { data, span, horizon, fov, yaw };
+        }),
       );
       const dir = walls[0].base.slice(0, walls[0].base.lastIndexOf("/"));
       const { image, files } = await processPhoto(

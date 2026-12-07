@@ -36,5 +36,7 @@ export type {
 } from "./tour/builder";
 export { doorsFrom } from "./tour/doors";
 export { wallsToStrip, projectionForPanorama, STRIP } from "./tour/stitch";
+export { alignWalls } from "./tour/align";
+export type { WallAlignment } from "./tour/align";
 export type { WallInput, StitchOptions, Strip } from "./tour/stitch";
 export * from "./tour/types";

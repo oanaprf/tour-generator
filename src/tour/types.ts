@@ -33,6 +33,10 @@ export interface BoxWall extends PhotoImage {
   span?: [number, number];
   /** Image row at eye level, 0 (top) to 1 (bottom). Default 0.5. */
   horizon?: number;
+  /** Horizontal field of view in degrees; with `yaw`, places the photo for stitching instead of `span`. */
+  fov?: number;
+  /** Degrees the photo points right (+) or left (−) of its wall's centre. */
+  yaw?: number;
 }
 
 /**
@@ -70,7 +74,8 @@ export interface CameraPose {
 
 /** Hotspot position: normalised x/y on flat photos, degrees from image centre on panoramas. */
 export type HotspotPosition =
-  { type: "image"; x: number; y: number } | { type: "spherical"; yaw: number; pitch: number };
+  | { type: "image"; x: number; y: number }
+  | { type: "spherical"; yaw: number; pitch: number };
 
 /** walk/door: in-scene marker that moves you. turn-left/right: same spot, shown at the screen edges. */
 export type HotspotKind = "walk" | "door" | "turn-left" | "turn-right";
