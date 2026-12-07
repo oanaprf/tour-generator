@@ -124,6 +124,12 @@ Plan coordinates are in tenths of a metre; yaw angles are degrees clockwise from
   as one wide 360° strip (PNG), aligned automatically unless a wall gives `span` or `fov`;
   `alignWalls(photos)` returns each photo's `{ fov, yaw, horizon }`, or null when they do not overlap; `STRIP` holds its format and viewer projection, `projectionForPanorama(w, h)`
   the projection for an uploaded panorama.
+- `geminiPolisher({ apiKey, model?, imageSize? })`: a `polishStrip` for `createTour` / `generateTour`
+  that has Gemini 3 Pro Image ("Nano Banana Pro", Google AI Studio key) redraw each stitched strip
+  as one seamless photo of the same room, at up to 4K. It costs one image per four-wall room
+  (about $0.24 at 4K at the time of writing; check Google's pricing). The strip is sent with its
+  start repeated on the right so the 360° closes, padded to 21:9; a redraw that strays too far
+  from the stitched room is rejected and the stitched strip kept. Up to 3 rooms run at once.
 - `generateTour` stitches wall photos only when given `writeImage(file)` to store the strip;
   without it a room's walls are shown as a `box` of four flat images, as before.
 - PDF internals: `readPdf(pdf)` (text and vector paths), `parseTable(texts)`, `detectRooms(page, rows, scale)`,

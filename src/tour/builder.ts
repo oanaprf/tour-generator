@@ -30,6 +30,11 @@ export interface GenerateOptions {
    * rooms with wall photos are shown as a box of four flat walls instead.
    */
   writeImage?: (file: OutputFile) => Promise<void>;
+  /**
+   * Redraws a stitched strip (PNG in, image out, same view), e.g. `geminiPolisher` to smooth
+   * the joins with AI. Up to 3 rooms run at once; if it fails, the plain strip is kept.
+   */
+  polishStrip?: (png: Buffer, room: { id: string; name: string }) => Promise<Buffer>;
   onProgress?: (fraction: number, step: string) => void;
 }
 
@@ -271,7 +276,7 @@ async function blur(file: Buffer) {
 export async function generateTour(
   builder: TourBuilder,
   title: { ro: string; en: string },
-  { readImage, writeImage, onProgress }: GenerateOptions,
+  { readImage, writeImage, polishStrip, onProgress }: GenerateOptions,
 ): Promise<GeneratedTour> {
   const progress = onProgress ?? (() => {});
   const problems = builderProblems(builder);
@@ -281,6 +286,39 @@ export async function generateTour(
   const photoId = (roomId: string) => byId.get(roomId)?.photoId ?? `${roomId}-box`;
   const photos: TourPhoto[] = [];
   const manifest: PhotoManifest = {};
+
+  // Each room's strip is made ahead, a few at a time, since polishing can take a minute.
+  const strips = new Map<string, Promise<Buffer>>();
+  if (writeImage) {
+    const slot = limiter(polishStrip ? 3 : 1);
+    for (const room of builder.rooms) {
+      if (room.planOnly || panoramaOf(room)) continue;
+      const walls = room.walls as BoxWall[];
+      const at = builder.rooms.indexOf(room) / builder.rooms.length;
+      const made = slot(async () => {
+        progress(at, `Stitching the 360° view of ${room.name.en}`);
+        const largest = await Promise.all(
+          walls.map((w) => readImage(`${w.base}-${Math.max(...w.widths)}.webp`)),
+        );
+        const strip = await wallsToStrip(
+          largest.map((data, k) => {
+            const { span, horizon, fov, yaw } = walls[k];
+            return { data, span, horizon, fov, yaw };
+          }),
+        );
+        if (!polishStrip) return strip.data;
+        progress(at, `Polishing the 360° view of ${room.name.en}`);
+        try {
+          return await polishStrip(strip.data, { id: room.id, name: room.name.en });
+        } catch (e) {
+          console.warn(`[tour-generator] ${room.id}: strip not polished, keeping it as stitched:`, e);
+          return strip.data;
+        }
+      });
+      made.catch(() => undefined);
+      strips.set(room.id, made);
+    }
+  }
 
   for (const [index, room] of builder.rooms.entries()) {
     if (room.planOnly) continue;
@@ -328,19 +366,11 @@ export async function generateTour(
     const walls = room.walls as BoxWall[];
     if (writeImage) {
       // Four wall photos become one wide 360° strip, played like any other panorama.
-      progress(index / builder.rooms.length, `Stitching the 360° view of ${room.name.en}`);
-      const largest = await Promise.all(
-        walls.map((w) => readImage(`${w.base}-${Math.max(...w.widths)}.webp`)),
-      );
-      const strip = await wallsToStrip(
-        largest.map((data, k) => {
-          const { span, horizon, fov, yaw } = walls[k];
-          return { data, span, horizon, fov, yaw };
-        }),
-      );
+      progress(index / builder.rooms.length, `Saving the 360° view of ${room.name.en}`);
+      const strip = await strips.get(room.id)!;
       const dir = walls[0].base.slice(0, walls[0].base.lastIndexOf("/"));
       const { image, files } = await processPhoto(
-        strip.data,
+        strip,
         `${room.id}-360`,
         dir,
         STRIP.widths,
@@ -496,4 +526,24 @@ export function builderFromTour({ config, manifest }: GeneratedTour): TourBuilde
     entrance: start ? { room: start, at: byId.get(start)!.centre } : null,
     floorPlan: config.floorPlan,
   };
+}
+
+/** Runs at most `n` of the given tasks at once. */
+function limiter(n: number) {
+  let running = 0;
+  const queue: (() => void)[] = [];
+  return <T>(task: () => Promise<T>): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const run = () => {
+        running++;
+        task()
+          .then(resolve, reject)
+          .finally(() => {
+            running--;
+            queue.shift()?.();
+          });
+      };
+      if (running < n) run();
+      else queue.push(run);
+    });
 }

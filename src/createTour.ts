@@ -6,6 +6,7 @@ import {
   generateTour,
   type BuilderRoom,
   type GeneratedTour,
+  type GenerateOptions,
   type TourBuilder,
 } from "./tour/builder";
 import type { BoxWall, Point } from "./tour/types";
@@ -48,6 +49,8 @@ export interface CreateTourInput {
   entrance?: string;
   /** Folder written into the config's image paths, e.g. "/tours/2-rooms". Default "/tour". */
   imageDir?: string;
+  /** Redraws each stitched four-wall strip, e.g. `geminiPolisher`; see GenerateOptions. */
+  polishStrip?: GenerateOptions["polishStrip"];
   onProgress?: (fraction: number, step: string) => void;
 }
 
@@ -111,6 +114,7 @@ export async function createTour(input: CreateTourInput): Promise<CreateTourResu
     writeImage: async (file) => {
       images.push(file);
     },
+    polishStrip: input.polishStrip,
     onProgress: (f, step) => progress(0.6 + f * 0.4, step),
   });
   return { ...tour, images, builder };

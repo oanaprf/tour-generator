@@ -38,5 +38,7 @@ export { doorsFrom } from "./tour/doors";
 export { wallsToStrip, projectionForPanorama, STRIP } from "./tour/stitch";
 export { alignWalls } from "./tour/align";
 export type { WallAlignment } from "./tour/align";
+export { geminiPolisher } from "./tour/polish";
+export type { GeminiPolisherOptions } from "./tour/polish";
 export type { WallInput, StitchOptions, Strip } from "./tour/stitch";
 export * from "./tour/types";
