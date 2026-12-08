@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
 import { createTour, geminiPanorama, wallsToStrip } from "../src";
-import { closeWrap, panoramaLikeness } from "../src/tour/polish";
+import { closeWrap, panoramaFit, turnPanorama } from "../src/tour/polish";
 
 const COLOURS = [
   [200, 40, 40],
@@ -67,10 +67,13 @@ test("Gemini gets the four photos and the wall order, and its 360° comes back",
     imageConfig: { aspectRatio: "21:9", imageSize: "4K" },
   });
   assert.equal(req.contents[0].parts.filter((p) => p.inlineData).length, 4);
-  assert.match(req.contents[0].parts[0].text!, /Image 3 must occupy the center of the panorama/);
+  assert.match(req.contents[0].parts[0].text!, /no duplication at the corners/);
   const meta = await sharp(out).metadata();
   assert.deepEqual([meta.width, meta.height], [2100, 630], "cropped to the strip's 10:3");
-  assert.ok((await panoramaLikeness(strip, out)) > 0.9);
+  const fit = await panoramaFit(strip, out);
+  assert.ok(fit.likeness > 0.9 && Math.abs(fit.shift - 0.5) < 0.01, JSON.stringify(fit));
+  const turned = await turnPanorama(out, fit.shift);
+  assert.equal((await panoramaFit(strip, turned)).shift, 0, "turning puts the walls back in place");
 });
 
 test("an API error is reported", async () => {

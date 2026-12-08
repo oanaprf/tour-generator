@@ -127,8 +127,8 @@ Plan coordinates are in tenths of a metre; yaw angles are degrees clockwise from
 - `geminiPanorama({ apiKey, model?, imageSize? })`: a `drawPanorama` for `createTour` /
   `generateTour` that has Gemini 3 Pro Image ("Nano Banana Pro", Google AI Studio key) draw each
   four-wall room's full 360° from its photos, changing only the joins. It is asked for at 21:9
-  4K, then cropped to the strip's 10:3 band (about 6300 × 1900 px, 360° × 108°) and turned so
-  wall 1 is in the centre. One image per room, about $0.24 at 4K at the time of writing (check Google's
+  4K, then cropped to the strip's 10:3 band (about 6300 × 1900 px, 360° × 108°) and turned to
+  the rotation that best matches the stitched strip. One image per room, about $0.24 at 4K at the time of writing (check Google's
   pricing). The edges are evened out so the 360° closes. A drawing whose layout does not match
   the stitched strip (likeness below 0.65), or a failed call, falls back to the stitched strip.
   Up to 3 rooms run at once.

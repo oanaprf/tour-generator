@@ -11,7 +11,7 @@ import type {
   TourPhoto,
 } from "./types";
 import { doorsFrom } from "./doors";
-import { MIN_LIKENESS, panoramaLikeness } from "./polish";
+import { MIN_LIKENESS, panoramaFit, turnPanorama } from "./polish";
 import { projectionForPanorama, STRIP, wallsToStrip } from "./stitch";
 import { processPhoto, type OutputFile } from "../photos";
 import type { Releveu } from "../releveu";
@@ -312,9 +312,12 @@ export async function generateTour(
         if (!drawPanorama) return stitched;
         progress(at, `Drawing the 360° view of ${room.name.en}`);
         try {
-          const drawn = await drawPanorama(largest, { id: room.id, name: room.name.en });
-          const alike = await panoramaLikeness(strip.data, drawn);
-          if (alike < MIN_LIKENESS) throw new Error(`it moved the room (likeness ${alike.toFixed(2)})`);
+          let drawn = await drawPanorama(largest, { id: room.id, name: room.name.en });
+          const fit = await panoramaFit(strip.data, drawn);
+          if (fit.likeness < MIN_LIKENESS)
+            throw new Error(`it moved the room (likeness ${fit.likeness.toFixed(2)})`);
+          // Turned so its walls sit where the stitched strip has them (and the tour starts).
+          if (fit.shift) drawn = await turnPanorama(drawn, fit.shift);
           const { width, height } = await sharp(drawn).metadata();
           return { data: drawn, projection: projectionForPanorama(width!, height!) as Projection };
         } catch (e) {
