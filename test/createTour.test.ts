@@ -101,3 +101,13 @@ test("a releveu room missing its photos is reported", async () => {
   const releveu = await readReleveu(readFileSync(new URL("./fixtures/B.7.6.pdf", import.meta.url)));
   await assert.rejects(createTour({ title: "x", releveu, rooms: [{ n: 1 }] }), /photos missing/);
 });
+
+test("panoramas: false keeps four-wall rooms as a box", async () => {
+  const { config, images } = await createTour({
+    title: "x",
+    panoramas: false,
+    rooms: [{ name: "A", walls: await walls(1) }],
+  });
+  assert.equal(config.photos[0].projection.kind, "box");
+  assert.ok(!images.some((f) => f.path.includes("-360")));
+});

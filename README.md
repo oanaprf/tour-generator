@@ -134,6 +134,7 @@ Plan coordinates are in tenths of a metre; yaw angles are degrees clockwise from
   Up to 3 rooms run at once.
 - `generateTour` stitches wall photos only when given `writeImage(file)` to store the strip;
   without it a room's walls are shown as a `box` of four flat images, as before.
+  `createTour({ panoramas: false })` does the same: four-wall rooms come back as a `box`.
 - PDF internals: `readPdf(pdf)` (text and vector paths), `parseTable(texts)`, `detectRooms(page, rows, scale)`,
   `blueprintSvg(page)` (the plan's linework as SVG), and the outline helpers `trace` and `simplify`.
 - All types: `TourConfig`, `TourPhoto`, `Projection`, `Hotspot`, `FloorPlan`, `PhotoManifest`, …

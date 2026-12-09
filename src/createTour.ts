@@ -51,6 +51,8 @@ export interface CreateTourInput {
   imageDir?: string;
   /** Draws each four-wall room's 360° from its photos, e.g. `geminiPanorama`; see GenerateOptions. */
   drawPanorama?: GenerateOptions["drawPanorama"];
+  /** False shows four-wall rooms as a `box` of their photos instead of a 360°. Default true. */
+  panoramas?: boolean;
   onProgress?: (fraction: number, step: string) => void;
 }
 
@@ -111,10 +113,12 @@ export async function createTour(input: CreateTourInput): Promise<CreateTourResu
       if (!data) throw new Error(`No image at ${path}`);
       return data;
     },
-    writeImage: async (file) => {
-      images.push(file);
-    },
-    drawPanorama: input.drawPanorama,
+    ...(input.panoramas !== false && {
+      writeImage: async (file: OutputFile) => {
+        images.push(file);
+      },
+      drawPanorama: input.drawPanorama,
+    }),
     onProgress: (f, step) => progress(0.6 + f * 0.4, step),
   });
   return { ...tour, images, builder };
