@@ -1,6 +1,6 @@
 {
   "name": "tour-generator",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Generate virtual apartment tours (rooms, doors, floor plan, web-ready images) from wall photos, optionally reading the room layout from a Romanian releveu PDF.",
   "keywords": [
     "virtual-tour",

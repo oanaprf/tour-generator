@@ -124,6 +124,9 @@ Plan coordinates are in tenths of a metre; yaw angles are degrees clockwise from
   as one wide 360° strip (PNG), aligned automatically unless a wall gives `span` or `fov`;
   `alignWalls(photos)` returns each photo's `{ fov, yaw, horizon }`, or null when they do not overlap; `STRIP` holds its format and viewer projection, `projectionForPanorama(w, h)`
   the projection for an uploaded panorama.
+- `findCorners(photo)`: where a wall photo's corners sit across it (`[left, right]`, 0 to 1), from
+  the longest clear vertical line near each side; null when neither side has one. Box rooms use
+  `alignWalls` first and this when the photos do not overlap.
 - `geminiPanorama({ apiKey, model?, imageSize? })`: a `drawPanorama` for `createTour` /
   `generateTour` that has Gemini 3 Pro Image ("Nano Banana Pro", Google AI Studio key) draw each
   four-wall room's full 360° from its photos, changing only the joins. It is asked for at 21:9
@@ -135,6 +138,7 @@ Plan coordinates are in tenths of a metre; yaw angles are degrees clockwise from
 - `generateTour` stitches wall photos only when given `writeImage(file)` to store the strip;
   without it a room's walls are shown as a `box` of four flat images, as before.
   `createTour({ panoramas: false })` does the same: four-wall rooms come back as a `box`.
+  Each box wall gets its corners: `fov`/`yaw` from `alignWalls`, else `span` from `findCorners`.
 - PDF internals: `readPdf(pdf)` (text and vector paths), `parseTable(texts)`, `detectRooms(page, rows, scale)`,
   `blueprintSvg(page)` (the plan's linework as SVG), and the outline helpers `trace` and `simplify`.
 - All types: `TourConfig`, `TourPhoto`, `Projection`, `Hotspot`, `FloorPlan`, `PhotoManifest`, …

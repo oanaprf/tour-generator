@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import sharp from "sharp";
-import { alignWalls, wallsToStrip } from "../src";
+import { alignWalls, createTour, wallsToStrip } from "../src";
 
 /** A straight-on photo cut from a panorama covering 360° × 90°, as a phone would take it. */
 async function shoot(
@@ -146,4 +146,22 @@ test("aligned walls stitch much closer to the real room than walls taken as 90°
     aligned < 12 && aligned < plain * 0.5,
     `aligned ${aligned}, unaligned ${plain}`,
   );
+});
+
+test("box rooms are placed by the alignment of their overlapping photos", async () => {
+  const pano = await loft();
+  const fov = 104;
+  const photos = await Promise.all(SHOTS.map((s) => shoot(pano, { fov, ...s })));
+  const { config } = await createTour({
+    title: "x",
+    panoramas: false,
+    rooms: [{ name: "A", walls: photos as [Buffer, Buffer, Buffer, Buffer] }],
+  });
+  const projection = config.photos[0].projection;
+  assert.equal(projection.kind, "box");
+  if (projection.kind !== "box") return;
+  for (const wall of projection.walls) {
+    assert.ok(wall.fov != null && Math.abs(wall.fov - fov) < 1.5, `fov ${wall.fov}`);
+    assert.ok(wall.yaw != null && Math.abs(wall.yaw) < 6, `yaw ${wall.yaw}`);
+  }
 });

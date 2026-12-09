@@ -37,6 +37,7 @@ export type {
 export { doorsFrom } from "./tour/doors";
 export { wallsToStrip, projectionForPanorama, STRIP } from "./tour/stitch";
 export { alignWalls } from "./tour/align";
+export { findCorners } from "./tour/corners";
 export type { WallAlignment } from "./tour/align";
 export { geminiPanorama, PANORAMA_VERSION } from "./tour/polish";
 export type { GeminiPanoramaOptions } from "./tour/polish";

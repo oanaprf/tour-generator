@@ -33,7 +33,7 @@ export interface BoxWall extends PhotoImage {
   span?: [number, number];
   /** Image row at eye level, 0 (top) to 1 (bottom). Default 0.5. */
   horizon?: number;
-  /** Horizontal field of view in degrees; with `yaw`, places the photo for stitching instead of `span`. */
+  /** Horizontal field of view in degrees; with `yaw`, places the photo instead of `span`. */
   fov?: number;
   /** Degrees the photo points right (+) or left (−) of its wall's centre. */
   yaw?: number;

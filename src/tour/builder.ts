@@ -10,6 +10,8 @@ import type {
   TourConfig,
   TourPhoto,
 } from "./types";
+import { alignWalls } from "./align";
+import { findCorners } from "./corners";
 import { doorsFrom } from "./doors";
 import { MIN_LIKENESS, panoramaFit, turnPanorama } from "./polish";
 import { projectionForPanorama, STRIP, wallsToStrip } from "./stitch";
@@ -271,6 +273,21 @@ async function blur(file: Buffer) {
   return `data:image/webp;base64,${data.toString("base64")}`;
 }
 
+/** Where each wall's corners sit: from the overlaps with its neighbours, else from a corner line. */
+async function placeWalls(walls: BoxWall[], files: Buffer[]): Promise<BoxWall[]> {
+  if (walls.some((w) => w.span || w.fov != null)) return walls;
+  const aligned = await alignWalls(files).catch(() => null);
+  if (aligned)
+    return walls.map((w, k) => ({
+      ...w,
+      fov: aligned[k].fov,
+      yaw: aligned[k].yaw,
+      horizon: w.horizon ?? aligned[k].horizon,
+    }));
+  const spans = await Promise.all(files.map((f) => findCorners(f).catch(() => null)));
+  return walls.map((w, k) => (spans[k] ? { ...w, span: spans[k] } : w));
+}
+
 /**
  * Builds the tour from the editor state: one box room per releveu room, its camera at the room's
  * centre, and a door marker towards every room it opens onto, at the bearing of the real doorway.
@@ -421,7 +438,7 @@ export async function generateTour(
       roomId: room.id,
       title: room.name,
       image: { base: walls[0].base, widths: walls[0].widths, width: walls[0].width, height: walls[0].height },
-      projection: { kind: "box", walls, ceiling: mean(0), floor: mean(1) },
+      projection: { kind: "box", walls: await placeWalls(walls, files), ceiling: mean(0), floor: mean(1) },
       camera,
       hotspots,
     });
