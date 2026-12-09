@@ -21,6 +21,8 @@ export interface RoomInput {
   name?: Text;
   /** Four photos taken from the room's centre, in the order met turning right. */
   walls?: [Buffer, Buffer, Buffer, Buffer];
+  /** Per wall photo, where its corners sit across it (0 to 1), e.g. set by hand; null finds them. */
+  spans?: ([number, number] | null)[];
   /** One 360° equirectangular photo, used instead of the walls. */
   panorama?: Buffer;
   /** Plan bearing wall 1 faces, degrees clockwise from plan-up. Worked out from the releveu when left out. */
@@ -96,7 +98,8 @@ export async function createTour(input: CreateTourInput): Promise<CreateTourResu
         room.walls.map(async (wall, w) => {
           const { image, files } = await processPhoto(wall, `${name}-wall${w + 1}`, dir);
           images.push(...files);
-          return image as BoxWall;
+          const span = room.spans?.[w];
+          return (span ? { ...image, span } : image) as BoxWall;
         }),
       );
       if (!room.panorama) target.use = "walls";

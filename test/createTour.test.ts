@@ -111,3 +111,18 @@ test("panoramas: false keeps four-wall rooms as a box", async () => {
   assert.equal(config.photos[0].projection.kind, "box");
   assert.ok(!images.some((f) => f.path.includes("-360")));
 });
+
+test("spans set by hand place the box walls", async () => {
+  const spans: [number, number][] = [[0.1, 0.9], [0.2, 0.8], [0, 1], [0.05, 0.95]];
+  const { config, builder } = await createTour({
+    title: "x",
+    panoramas: false,
+    rooms: [{ name: "A", walls: await walls(1), spans }],
+  });
+  const projection = config.photos[0].projection;
+  assert.equal(projection.kind, "box");
+  if (projection.kind !== "box") return;
+  assert.deepEqual(projection.walls.map((w) => w.span), spans);
+  assert.ok(projection.walls.every((w) => w.fov == null));
+  assert.deepEqual(builder.rooms[0].walls.map((w) => w?.span), spans);
+});
